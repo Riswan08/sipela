@@ -11,11 +11,31 @@ const Publish = {
   // ambil langsung dari GitHub Pages supaya selalu mengikuti publikasi terbaru tanpa deploy ulang
   get BASE() { const h = location.hostname; return (/github\.io$/.test(h) || /^(localhost|127\.0\.0\.1)$/.test(h) || !h) ? this.DIR : 'https://riswan08.github.io/sipela/' + this.DIR; },
   TOKEN_KEY: 'sipela.ghtoken',
+  saveInput(v) { if (this.server) this.setCred((typeof Auth !== 'undefined' && Auth.name()) || 'Perencanaan', v); else this.setToken(v); },
   token() { try { return localStorage.getItem(this.TOKEN_KEY) || ''; } catch { return ''; } },
   setToken(t) { try { t ? localStorage.setItem(this.TOKEN_KEY, t) : localStorage.removeItem(this.TOKEN_KEY); } catch {} },
 
+  // Mode server: di host selain GitHub Pages/localhost (mis. Netlify) data disimpan di server situs itu
+  // lewat /api/data (Netlify Functions + Blobs) — tanpa GitHub. Admin memakai sandi admin, bukan token.
+  get server() { const h = location.hostname; return !!h && !/github\.io$/.test(h) && !/^(localhost|127\.0\.0\.1)$/.test(h); },
+  cred() { try { return JSON.parse(sessionStorage.getItem('sipela.srvcred') || 'null'); } catch { return null; } },
+  setCred(user, pass) { try { pass ? sessionStorage.setItem('sipela.srvcred', JSON.stringify({ user, pass })) : sessionStorage.removeItem('sipela.srvcred'); } catch {} },
+  srvHeaders() { const c = this.cred() || {}; return { 'x-sipela-user': encodeURIComponent(c.user || ''), 'x-sipela-pass': encodeURIComponent(c.pass || '') }; },
+  async srvGet(key) { return fetch(`/api/data?key=${encodeURIComponent(key)}&t=${Date.now()}`, { cache: 'no-store' }); },
+  async srvPut(key, content) {
+    const r = await fetch(`/api/data?key=${encodeURIComponent(key)}`, { method: 'PUT', headers: { 'content-type': 'application/json', ...this.srvHeaders() }, body: content });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`HTTP ${r.status}: ${j.error || r.statusText || 'gagal'}${r.status === 413 ? ' (data terlalu besar)' : ''}`);
+    return j;
+  },
+
   /* ---------- sisi tamu: memuat data publikasi ---------- */
   async fetchIndex() {
+    // server situs ini lebih dulu; bila belum ada publikasi di server, pakai publikasi GitHub Pages
+    this._fromServer = false;
+    if (this.server) {
+      try { const r = await this.srvGet('systems'); if (r.ok) { this._fromServer = true; return await r.json(); } } catch {}
+    }
     try {
       const r = await fetch(`${this.BASE}/systems.json?t=${Date.now()}`, { cache: 'no-store' });
       if (!r.ok) return null;
@@ -23,6 +43,14 @@ const Publish = {
     } catch { return null; }
   },
   async fetchSystem(id) {
+    if (this._fromServer) {
+      const r = await this.srvGet('sys-' + id);
+      if (!r.ok) throw new Error('Data sistem tidak ditemukan di server');
+      const main = await r.json();
+      let cust = [];
+      if (main.nCustomers) { try { const c = await this.srvGet(`sys-${id}-cust`); if (c.ok) cust = await c.json(); } catch {} }
+      return this.expand(main, cust);
+    }
     const r = await fetch(`${this.BASE}/sys-${id}.json?t=${Date.now()}`, { cache: 'no-store' });
     if (!r.ok) throw new Error('Data sistem tidak ditemukan di publikasi');
     const main = await r.json();
@@ -62,6 +90,13 @@ const Publish = {
   },
   // periksa token: apakah repo terlihat & boleh ditulis
   async testToken() {
+    if (this.server) {
+      const r = await fetch('/api/data?check=1', { method: 'POST', headers: this.srvHeaders() });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 404) throw new Error('Server data (/api/data) tidak ditemukan di situs ini');
+      if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      return 'Sandi admin benar — server siap menerima data ✓';
+    }
     const r = await fetch(`https://api.github.com/repos/${this.REPO}`, { headers: { Authorization: 'Bearer ' + this.token(), Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
     const j = await r.json().catch(() => ({}));
     if (r.status === 401) throw new Error('Token tidak valid / kedaluwarsa (401)');
@@ -72,13 +107,14 @@ const Publish = {
     return `Token OK: repo ${j.full_name} terlihat, izin tulis ✓`;
   },
   async putFile(path, content, message) {
+    if (this.server) return this.srvPut(path.split('/').pop().replace(/\.json$/, ''), content);
     const cur = await this.api(path + `?ref=${this.BRANCH}`);
     const body = { message, content: this.b64(content), branch: this.BRANCH };
     if (cur && cur.sha) body.sha = cur.sha;
     return this.api(path, { method: 'PUT', body: JSON.stringify(body) });
   },
   async publishAll(log = () => {}) {
-    if (!this.token()) throw new Error('Token GitHub belum diisi');
+    if (this.server ? !this.cred() : !this.token()) throw new Error(this.server ? 'Sandi admin belum diisi' : 'Token GitHub belum diisi');
     await Store.flush();
     const stamp = new Date().toISOString();
     const list = [];
@@ -109,7 +145,7 @@ const Publish = {
     }
     const index = { publishedAt: stamp, publishedBy: (typeof Auth !== 'undefined' && Auth.name()) || 'admin', current: Store.current, systems: list };
     await this.putFile(`${this.DIR}/systems.json`, JSON.stringify(index), `Publikasi indeks sistem (${list.length} sistem)`);
-    log(`Selesai: ${list.length} sistem dipublikasikan. GitHub Pages butuh ±1–2 menit sebelum tamu melihat versi baru.`);
+    log(this.server ? `Selesai: ${list.length} sistem tersimpan di server. Tamu langsung melihat versi baru.` : `Selesai: ${list.length} sistem dipublikasikan. GitHub Pages butuh ±1–2 menit sebelum tamu melihat versi baru.`);
     return index;
   },
   // ambil data publikasi ke perangkat ini (admin di laptop/HP lain)
@@ -137,13 +173,16 @@ const Publish = {
   card() {
     return `<section class="card pub">
       <h3>Publikasikan data untuk tamu</h3>
-      <p class="small muted">Data tersimpan di browser ini. Dengan publikasi, seluruh sistem dikirim ke GitHub (folder <code>data/</code>) dan tamu di perangkat mana pun akan melihat data yang sama (hanya baca).</p>
+      <p class="small muted">Data tersimpan di browser ini. Dengan publikasi, seluruh sistem dikirim ke ${this.server ? '<b>server situs ini</b>' : 'GitHub (folder <code>data/</code>)'} dan tamu di perangkat mana pun akan melihat data yang sama (hanya baca).</p>
       <div id="pubInfo" class="muted small">Memeriksa publikasi terakhir…</div>
-      <label class="f"><span>Token GitHub (fine-grained, hanya repo sipela, izin <b>Contents: Read and write</b>)</span>
+      ${this.server ? `<label class="f"><span>Sandi admin (untuk mengirim data ke server situs ini)</span>
+        <input type="password" id="ghToken" value="${esc(this.cred()?.pass || '')}" placeholder="sandi admin" autocomplete="current-password"></label>
+      <p class="hint">Data dikirim langsung ke server situs ini (tanpa GitHub). Sandi hanya disimpan selama sesi browser ini.</p>`
+      : `<label class="f"><span>Token GitHub (fine-grained, hanya repo sipela, izin <b>Contents: Read and write</b>)</span>
         <input type="password" id="ghToken" value="${esc(this.token())}" placeholder="github_pat_…" autocomplete="off"></label>
-      <p class="hint">Cara membuat token: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained → Generate: Repository access = <b>Only select repositories: sipela</b>, Permissions → Contents = <b>Read and write</b>. Token disimpan hanya di browser ini.</p>
+      <p class="hint">Cara membuat token: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained → Generate: Repository access = <b>Only select repositories: sipela</b>, Permissions → Contents = <b>Read and write</b>. Token disimpan hanya di browser ini.</p>`}
       <div class="btnrow">
-        <button class="btn" id="pubTest">🔑 Uji token</button>
+        <button class="btn" id="pubTest">🔑 ${this.server ? 'Uji sandi' : 'Uji token'}</button>
         <button class="btn primary" id="pubRun">⬆ Publikasikan semua sistem</button>
         <button class="btn" id="pubPull">⬇ Ambil semua data publikasi</button>
         <button class="btn" id="pubPullOne">⬇ Ambil sistem aktif saja</button>
@@ -153,16 +192,16 @@ const Publish = {
   },
   async bind(el) {
     const tok = el.querySelector('#ghToken');
-    tok.onchange = () => this.setToken(tok.value.trim());
+    tok.onchange = () => this.saveInput(tok.value.trim());
     const log = el.querySelector('#pubLog'), lines = [];
     const say = m => { lines.push(m); log.innerHTML = `<div class="okbox"><ul>${lines.slice(-8).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`; };
     el.querySelector('#pubTest').onclick = async () => {
-      this.setToken(tok.value.trim());
+      this.saveInput(tok.value.trim());
       lines.length = 0;
       try { say(await this.testToken()); } catch (e) { say('Gagal: ' + e.message); }
     };
     el.querySelector('#pubRun').onclick = async () => {
-      this.setToken(tok.value.trim());
+      this.saveInput(tok.value.trim());
       try { await this.testToken(); } catch (e) { lines.length = 0; say('Gagal: ' + e.message); return; }
       const n = Store.systems.length;
       if (!confirm(`Publikasikan ${n} sistem ke GitHub Pages? Data yang sudah dipublikasikan sebelumnya akan diganti.`)) return;

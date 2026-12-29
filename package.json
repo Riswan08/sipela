@@ -1,0 +1,9 @@
+{
+  "name": "sipela",
+  "private": true,
+  "type": "module",
+  "description": "SIPELA — situs statis + fungsi Netlify untuk penyimpanan data publikasi",
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  }
+}
