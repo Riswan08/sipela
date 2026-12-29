@@ -17,6 +17,10 @@ Catatan: ini aplikasi statis tanpa server, sehingga pembatasan tamu berlaku di s
 
 Di **Data → Publikasikan data untuk tamu** (admin): isi **token GitHub fine-grained** (hanya repo `sipela`, izin *Contents: Read and write*), lalu klik **Publikasikan semua sistem**. Aplikasi mengirim setiap sistem ke folder `data/` di repo lewat API GitHub (`data/systems.json` + `data/sys-<id>.json`), dan GitHub Pages menyajikannya ±1–2 menit kemudian. **Tamu** otomatis memuat data publikasi ini (hanya baca) di perangkat mana pun; admin di perangkat lain bisa **Ambil data publikasi ke perangkat ini**. Token hanya tersimpan di browser admin.
 
+## Server data di Netlify (tanpa GitHub)
+
+Di https://sipela.netlify.app data publikasi disimpan di server Netlify sendiri: `netlify/functions/data.mjs` melayani `/api/data` di atas **Netlify Blobs**. Tamu membaca tanpa login; admin menulis dengan **sandi admin** (diperiksa di server, bukan token GitHub). Kartu *Publikasikan data untuk tamu* otomatis berganti ke mode ini di host selain GitHub Pages; bila server belum berisi, tamu memakai publikasi GitHub Pages sebagai cadangan. Sandi server bisa diganti lewat variabel lingkungan `SIPELA_ADMIN_HASH` (sha256 dari `user:sandi`) di Netlify. Deploy kode ke Netlify dilakukan lewat unggahan (Netlify MCP/CLI), tidak bergantung pada GitHub.
+
 ## Cara menjalankan
 
 **Cara cepat (laptop):** klik dua kali `index.html` (butuh internet untuk peta).
