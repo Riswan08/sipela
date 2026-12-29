@@ -27,6 +27,7 @@ const DEFAULT_CONDUCTORS = [
   { code: 'AAAC-70',   name: 'AAAC 70 mm²',               r: 0.4608, x: 0.3572, kha: 255 },
   { code: 'AAAC-150',  name: 'AAAC 150 mm²',              r: 0.2162, x: 0.3305, kha: 425 },
   { code: 'AAAC-240',  name: 'AAAC 240 mm²',              r: 0.1344, x: 0.3158, kha: 585 },
+  { code: 'AAACS-70',  name: 'AAAC-S 70 mm² (berisolasi)',  r: 0.4608, x: 0.3572, kha: 255 },
   { code: 'AAACS-150', name: 'AAAC-S 150 mm² (berisolasi)', r: 0.2162, x: 0.3305, kha: 425 },
   { code: 'MVTIC-150', name: 'MVTIC 3×150 mm²',           r: 0.2060, x: 0.1000, kha: 255 },
   { code: 'XLPE-240',  name: 'N2XSEFGbY 3×240 mm² (SKTM)', r: 0.1250, x: 0.0970, kha: 400 },

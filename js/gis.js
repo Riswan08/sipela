@@ -23,6 +23,39 @@ const GisImport = {
     return ['TRAFO', 'TIANG', 'APP', 'JTM', 'JTR'].find(k => n.includes(k))?.toLowerCase() || null;
   },
 
+  /* Format "Data bersih" (hasil pembersihan GIS per ULP): sheet TRAFO, TIANG TM, TIANG TR, JTM (SUTM), JTR,
+   * PERALATAN PELANGGAN. Trafo sudah berkoordinat & ber-kVA; baris dipetakan ke nama kolom GIS agar alur import sama. */
+  cleanKind(hdr, name) {
+    const h = new Set(hdr), n = name.toUpperCase();
+    if (h.has('KODE_GARDU') && h.has('KAPASITAS_KVA')) return 'trafo';
+    if (/TIANG\s*TM/.test(n) && h.has('LATITUDE')) return 'tiangTM';
+    if (/TIANG\s*TR/.test(n) && h.has('LATITUDE')) return 'tiangTR';
+    if (h.has('KET_KONDUKTOR') && h.has('PANJANG_M')) return 'jtm';
+    if (h.has('KODE_GARDU') && h.has('JURUSAN') && h.has('PANJANG_M') && h.has('JENIS_KABEL')) return 'jtr';
+    if (h.has('IDPELANGGAN') && h.has('LATITUDE')) return 'app';
+    return null;
+  },
+  // daya kontrak dari ampere MCB (1 fasa 220 V; ≥ 3×… tidak diketahui, dipakai pendekatan)
+  mcbVA(a) {
+    const A = num(a); if (!A) return null;
+    const T = { 2: 450, 4: 900, 6: 1300, 10: 2200, 16: 3500, 20: 4400, 25: 5500, 35: 7700, 50: 11000, 63: 13900 };
+    return T[A] || Math.round(A * 220);
+  },
+  cleanRow(kind, r) {
+    const owner = r.KODE_ULP ? 'ULP.' + r.KODE_ULP : (r.OWNER_PEMELIHARAAN || '');
+    if (kind === 'trafo') return { ...r, LOCATION: r.KODE_GARDU, KAPASITAS_TRAFO: r.KAPASITAS_KVA, FASA: r.FASA_TRAFO, OWNER_ASET: owner,
+      STREETADDRESS: [r.DESA, r.KECAMATAN].filter(Boolean).join(', '), _mount: /CANTOL/i.test(r.TYPE_GARDU || '') ? 'cantol' : /BETON|MENARA|KIOS/i.test(r.TYPE_GARDU || '') ? 'beton' : '', _typeGardu: r.TYPE_GARDU || '' };
+    if (kind === 'tiangTM') return { ...r, SUBCLASS: '1', OWNER_ASET: owner, STREETADDRESS: r.DESA_JALAN || '',
+      _equip: /^ADA$/i.test(r.RECLOSER || '') ? 'REC' : /^ADA$/i.test(r.LBS || '') ? 'LBS' : /^ADA$/i.test(r.CO || '') ? 'FCO' : '' };
+    if (kind === 'tiangTR') return { ...r, SUBCLASS: '2', OWNER_ASET: owner, LOCATION_GARDU: r.KODE_GARDU, ASSETNUM: r.NO_TIANG, DESCRIPTION: r.KODE_TIANG,
+      UKURAN_TIANG: r.TINGGI_TIANG_M ? r.TINGGI_TIANG_M + ' m' : '' };
+    if (kind === 'jtm') { const sz = String(r.UKURAN_KAWAT || '').match(/x\s*(\d+)/i); const typ = /AAACS|A3C/i.test((r.KET_KONDUKTOR || '') + (r.JENIS_KABEL || '')) ? 'AAACS' : 'AAAC';
+      return { ...r, UKURAN_PENGHANTAR_TM: sz ? `${typ}-${sz[1]}` : '', SHAPE_LENGTH: r.PANJANG_M }; }
+    if (kind === 'jtr') return { ...r, LOCATION: r.KODE_GARDU, SHAPE_LENGTH: r.PANJANG_M };
+    if (kind === 'app') return { ...r, LOCATION: r.KODE_GARDU, ID_PELANGGAN: r.IDPELANGGAN, DAYA_KONTRAK: this.mcbVA(r.AMPERE_MCB), OWNER_ASET: owner };
+    return r;
+  },
+
   // baca workbook: hanya sheet yang dikenali yang diproses (sheet STLTR puluhan ribu baris dilewati)
   async read(file, onProgress = () => {}) {
     if (!window.XLSX) throw new Error('Library Excel belum termuat (butuh internet)');
@@ -38,16 +71,20 @@ const GisImport = {
       const arr = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
       if (!arr.length) continue;
       const hdr = arr[0].map(h => String(h).trim().toUpperCase());
-      const k = this.kind(hdr, name);
-      if (!k || out.sheets[k]) continue;
-      const rows = [];
+      const ck = this.cleanKind(hdr, name);
+      const k = ck ? ck.replace(/^tiang(TM|TR)$/, 'tiang') : this.kind(hdr, name);
+      if (/^REKAP|^KAMUS/i.test(name)) continue;
+      if (!k || (out.sheets[k] && !(ck && k === 'tiang'))) continue;
+      let rows = [];
       for (let i = 1; i < arr.length; i++) {
         const a = arr[i]; if (!a.length) continue;
         const o = {};
         for (let j = 0; j < hdr.length; j++) { const v = a[j]; if (v !== '' && v != null) o[hdr[j]] = typeof v === 'string' ? v.trim() : v; }
         rows.push(o);
       }
-      out.sheets[k] = { name, rows };
+      if (ck) { rows = rows.map(r => this.cleanRow(ck, r)); out.clean = true; }
+      if (out.sheets[k]) { out.sheets[k].rows.push(...rows); out.sheets[k].name += ' + ' + name; }
+      else out.sheets[k] = { name, rows };
       onProgress(`Sheet ${name}: ${rows.length} baris`);
     }
     wb.Sheets = null;
@@ -92,6 +129,8 @@ const GisImport = {
     });
     out.condCodes = [...out.condCodes].sort();
     out.condMap = Object.assign({ '1': 'AAAC-35', '2': 'AAAC-70', '3': 'AAAC-150', '4': 'AAAC-240' }, (await DB.get('condMap')) || {});
+    // kode yang sudah berupa nama penghantar (format data bersih) dipetakan ke dirinya sendiri
+    out.condCodes.forEach(c => { if (!out.condMap[c] && DEFAULT_CONDUCTORS.some(x => x.code === c)) out.condMap[c] = c; });
     const saved = (await DB.get('feederMap')) || {};
     out.feeders = [...feeders.entries()].map(([name, c]) => {
       const ulp = Object.entries(c.owners).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
@@ -175,6 +214,7 @@ const GisImport = {
       d.feederColors = d.feederColors || {};
       [...F].sort().forEach(f => { if (!d.feederColors[f]) { const used = new Set(Object.values(d.feederColors)); d.feederColors[f] = FEEDER_COLORS.find(c => !used.has(c)) || feederColor(f); } });
       const mk = a => Store._newAsset({ src: 'gis', ...a });
+      DEFAULT_CONDUCTORS.forEach(c => { if (!d.conductors.some(x => x.code === c.code)) d.conductors.push({ ...c }); });
 
       /* 1. tiang TM (duplikat < 0,5 m digabung) */
       const tm = [];
@@ -182,7 +222,9 @@ const GisImport = {
         if (tm.some(t => Math.abs(t.p[0] - x.p[0]) < 1e-5 && Geo.dist(t.p, x.p) < 0.5)) { rep.dup = (rep.dup || 0) + 1; continue; }
         const r = x.r;
         const a = mk({ type: 'TIANG', code: 'TM-' + (r.OBJECTID || tm.length + 1), lat: x.p[0], lng: x.p[1], feeder: this.fdr(r),
-          note: [r.KODE_KONSTRUKSI_1 && 'Konstruksi ' + r.KODE_KONSTRUKSI_1, r.UKURAN_TIANG && 'Tiang ' + r.UKURAN_TIANG].filter(Boolean).join(' · ') });
+          note: [r.KODE_KONSTRUKSI_1 && 'Konstruksi ' + r.KODE_KONSTRUKSI_1, r.UKURAN_TIANG && 'Tiang ' + r.UKURAN_TIANG, r.STREETADDRESS].filter(Boolean).join(' · ') });
+        // data bersih: tiang yang tercatat memiliki Recloser / LBS / CO langsung menjadi peralatan itu
+        if (r._equip) { Object.assign(a, { type: r._equip, gisEquip: true, status: 'NC', code: `${r._equip === 'FCO' ? 'FCO' : r._equip} ${r.STREETADDRESS || ''} ${r.OBJECTID || ''}`.replace(/\s+/g, ' ').trim(), name: r.STREETADDRESS || '' }); rep.equip = (rep.equip || 0) + 1; }
         tm.push({ p: x.p, a });
       }
       rep.tm = tm.length;
@@ -212,6 +254,8 @@ const GisImport = {
       trafoRows.forEach(r => { const x = g(r.LOCATION || r.DESCRIPTION); if (x) x.trafo = r; });
       trPoles.forEach(x => { const y = g(x.r.LOCATION_GARDU || String(x.r.KODE_HANTARAN || '').replace(/[-\s]\w+$/, '')); if (y) y.tr.push(x); });
       apps.forEach(x => { const y = g(x.r.LOCATION); if (y) y.app.push(x); });
+      // data bersih: hanya gardu yang ada di sheet TRAFO (kode gardu liar di tiang TR/pelanggan tidak dijadikan gardu)
+      if (this.parsed.clean && trafoRows.length) for (const [code, x] of [...gardu]) if (!x.trafo) { gardu.delete(code); rep.gdSkip = (rep.gdSkip || 0) + 1; }
       rep.gd = 0; rep.gdEst = [];
       const assetOf = new Map();
       for (const x of gardu.values()) {
@@ -232,7 +276,7 @@ const GisImport = {
         const props = {
           type: 'GD', code: x.code, name: String(t.STREETADDRESS || t.FORMATTEDADDRESS || ''), feeder,
           kva: num(String(t.KAPASITAS_TRAFO || '').replace(/[^\d.,]/g, '')), merk: String(t.MERK_TRAFO || t.MANUFACTURER || ''),
-          tahun: String(t.TH_BUAT || ''), phase: t.FASA ? String(t.FASA) : '',
+          tahun: String(t.TH_BUAT || ''), phase: t.FASA ? String(t.FASA) : '', mount: t._mount || '',
         };
         // gardu portal berada di tiang TM: pakai tiang TM terdekat bila dekat
         // gardu hanya disambung ke tiang TM penyulangnya sendiri (jangan menyeberang ke penyulang lain)
@@ -314,6 +358,8 @@ const GisImport = {
       rep.gap ? `⚠ ${rep.gap} ruas JTM lebih dari ${o.gapM} m (garis putus-putus merah di peta) — kemungkinan ada tiang yang belum terdata; cek lapangan` : 'Tidak ada celah JTM yang mencurigakan',
       rep.split > 0 ? `⚠ Ada ${rep.split} pemisahan tambahan di dalam penyulang (jarak antar tiang > ${o.maxEdgeM} m) — sambungkan manual bila memang satu jalur` : '',
       rep.gdFar ? `⚠ ${rep.gdFar} gardu tidak disambungkan karena tiang TM terdekat > ${o.maxEdgeM} m — kemungkinan tiang TM-nya belum terdata` : '',
+      rep.equip ? `${rep.equip} tiang TM tercatat memiliki Recloser/LBS/CO → dijadikan peralatan (nama bisa dilengkapi lewat import Data Aset)` : '',
+      rep.gdSkip ? `${rep.gdSkip} kode gardu di tiang TR/pelanggan tidak ada di sheet TRAFO — tidak dibuat sebagai gardu` : '',
       `Gardu distribusi: ${rep.gd}` + (rep.gdEst.length ? ` (posisi ${rep.gdEst.length} gardu diestimasi dari tiang TR/pelanggan)` : ''),
       rep.noKva ? `⚠ ${rep.noKva} gardu belum ada kapasitas kVA di GIS — isi di peta agar % pembebanan trafo bisa dihitung` : '',
       `Tiang TR: ${rep.tr} → ${rep.jtr} ruas JTR` + (rep.trFar ? ` (${rep.trFar} tiang TR terlalu jauh dari gardunya, tidak disambung)` : ''),

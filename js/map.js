@@ -106,9 +106,10 @@ const MapView = {
     this.markers.clear(); this.polylines.clear();
     const FF = this.feederFilter;
     const showA = new Set();
-    const lines = Store.data.lines.filter(l => !FF || l.feeder === FF);
+    const V = this.vis();
+    const lines = Store.data.lines.filter(l => (!FF || l.feeder === FF) && (l.level === 'JTR' ? V.JTR : V.JTM));
     if (FF) lines.forEach(l => { showA.add(l.from); showA.add(l.to); });
-    const assets = Store.data.assets.filter(a => a.lat != null && a.lng != null && (!FF || showA.has(a.id) || a.feeder === FF || ASSET_TYPES[a.type]?.source || a.type === 'GI'));
+    const assets = Store.data.assets.filter(a => a.lat != null && a.lng != null && V[this.visKey(a)] && (!FF || showA.has(a.id) || a.feeder === FF || ASSET_TYPES[a.type]?.source || a.type === 'GI'));
     const ro = typeof Auth !== 'undefined' && Auth.readOnly();
     const addLine = l => {
       const pts = Store.linePoints(l);
@@ -154,12 +155,48 @@ const MapView = {
     if (jobs.length <= CH) { jobs.forEach(f => f()); this.renderCustomers(); this.renderLegend(); }
     else step();
     this.renderEditor();
+    this.renderVis();
   },
   poleStyle(a) {
     const sel = this.isSel('asset', a.id), tr = a.sub === 'TR';
     return { radius: sel ? 7 : tr ? 2.5 : 3.5, color: sel ? '#facc15' : tr ? '#64748b' : '#1e293b', weight: sel ? 3 : 1,
       fillColor: tr ? '#cbd5e1' : '#475569', fillOpacity: 1 };
   },
+  /* ---------- pilihan aset yang ditampilkan (tersimpan per perangkat) ---------- */
+  VIS_ITEMS: [['PLTD', 'Pembangkit'], ['GI', 'Gardu Induk'], ['GH', 'Gardu Hubung'], ['GD', 'Gardu / trafo'], ['REC', 'Recloser / CB / PMCB'], ['LBS', 'LBS / sectionalizer'],
+    ['FCO', 'FCO'], ['PTM', 'Pelanggan TM'], ['TM', 'Tiang TM'], ['TR', 'Tiang TR'], ['JTM', 'Saluran JTM'], ['JTR', 'Saluran JTR'], ['CUST', 'Pelanggan (APP)']],
+  vis() {
+    if (!this._vis) {
+      this._vis = Object.fromEntries(this.VIS_ITEMS.map(([k]) => [k, true]));
+      try { Object.assign(this._vis, JSON.parse(localStorage.getItem('sipela.vis') || '{}')); } catch {}
+    }
+    return this._vis;
+  },
+  visKey(a) { return a.type === 'TIANG' ? (a.sub === 'TR' ? 'TR' : 'TM') : a.type; },
+  setVis(patch) {
+    Object.assign(this.vis(), patch);
+    try { localStorage.setItem('sipela.vis', JSON.stringify(this._vis)); } catch {}
+    this.render(); this.renderVis();
+  },
+  renderVis() {
+    const el = document.getElementById('visBox'); if (!el) return;
+    const V = this.vis(), n = {};
+    Store.data.assets.forEach(a => { const k = this.visKey(a); n[k] = (n[k] || 0) + 1; });
+    Store.data.lines.forEach(l => { const k = l.level === 'JTR' ? 'JTR' : 'JTM'; n[k] = (n[k] || 0) + 1; });
+    n.CUST = (Store.data.customers || []).length;
+    const off = this.VIS_ITEMS.filter(([k]) => !V[k]).length;
+    el.innerHTML = `<details ${this.visOpen ? 'open' : ''}><summary>👁 Aset yang ditampilkan ${off ? `<small class="warn">(${off} disembunyikan)</small>` : ''}</summary>
+      <div class="visgrid">${this.VIS_ITEMS.map(([k, t]) => `<label class="chk ${n[k] ? '' : 'muted'}"><input type="checkbox" data-vis="${k}" ${V[k] ? 'checked' : ''}> ${t} <small class="muted">${fmt.n(n[k] || 0, 0)}</small></label>`).join('')}</div>
+      <div class="btnrow"><button class="btn sm" data-visall="1">Semua</button><button class="btn sm" data-visall="0">Kosongkan</button><button class="btn sm" data-visall="tm">Hanya JTM & gardu</button></div></details>`;
+    el.querySelector('details').ontoggle = e => { this.visOpen = e.target.open; };
+    el.querySelectorAll('[data-vis]').forEach(c => c.onchange = () => this.setVis({ [c.dataset.vis]: c.checked }));
+    el.querySelectorAll('[data-visall]').forEach(b => b.onclick = () => {
+      const m = b.dataset.visall;
+      const tm = ['PLTD', 'GI', 'GH', 'GD', 'REC', 'LBS', 'FCO', 'PTM', 'TM', 'JTM'];
+      this.setVis(Object.fromEntries(this.VIS_ITEMS.map(([k]) => [k, m === '1' ? true : m === '0' ? false : tm.includes(k)])));
+    });
+  },
+
   renderLegend() {
     if (!this.legendEl) return;
     const lens = {};
@@ -186,7 +223,7 @@ const MapView = {
   renderCustomers() {
     const cs = Store.data.customers || [];
     this.custLayer.clearLayers();
-    if (!cs.length || this.map.getZoom() < 15) return;
+    if (!cs.length || this.map.getZoom() < 15 || !this.vis().CUST) return;
     const b = this.map.getBounds().pad(0.2);
     let n = 0;
     for (const c of cs) {

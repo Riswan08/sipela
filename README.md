@@ -57,6 +57,12 @@ Data GIS biasanya belum lengkap untuk kebutuhan perencanaan, jadi aplikasi melen
 
 Setelah import, **tambahkan PLTD/GI sebagai sumber** (lewat titik koordinat), lalu klik **⚡ Sambung ke jaringan terdekat** — SLD langsung tergambar. Saat menggambar saluran manual, klik yang jatuh dekat tiang otomatis menempel ke tiang itu. SLD otomatis meringkas rangkaian tiang lurus menjadi satu ruas (dengan jumlah gawang).
 
+## Format "Data bersih" per ULP
+
+Importer GIS juga mengenali workbook hasil pembersihan (sheet **TRAFO**, **TIANG TM**, **TIANG TR**, **JTM (SUTM)**, **JTR**, **PERALATAN PELANGGAN**): trafo memakai koordinat & kVA aslinya, tiang TM yang tercatat memiliki Recloser/LBS/CO langsung menjadi peralatan, penghantar per penyulang diambil dari jenis & ukuran kawat JTM, dan daya pelanggan diperkirakan dari ampere MCB. Kode gardu yang tidak ada di sheet TRAFO tidak dibuat sebagai gardu.
+
+Di tab Peta, panel **👁 Aset yang ditampilkan** mengatur jenis aset yang digambar (pembangkit, GI, GH, gardu, recloser, LBS, FCO, tiang TM/TR, saluran JTM/JTR, pelanggan); pilihan tersimpan di perangkat dan berlaku juga untuk tamu.
+
 ## Import seluruh UP3 sekaligus (26 sistem)
 
 Daftar **ULP → Sistem → Penyulang** UP3 Masohi tertanam di `js/sistem.js` (sumber: *Data Sistem Per Penyulang.xlsx*). Saat file GIS seluruh UP3 diimport, wizard mengelompokkan tiap penyulang ke sistemnya (nama beda ejaan seperti TAMILOW→Tamilouw ditangani), menampilkan tabel untuk dikoreksi, lalu membuat/memperbarui satu entri sistem per sistem. Pilihan penyulang yang Anda tetapkan manual disimpan untuk import berikutnya. Dropdown **ULP** dan **Sistem** ada di kiri atas; setiap penyulang dalam satu sistem diberi warna berbeda (legenda di kiri bawah peta, klik untuk zoom).

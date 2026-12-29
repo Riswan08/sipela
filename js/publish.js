@@ -110,11 +110,12 @@ const Publish = {
     return index;
   },
   // ambil data publikasi ke perangkat ini (admin di laptop/HP lain)
-  async pullAll(log = () => {}) {
+  async pullAll(log = () => {}, onlyId = null) {
     const idx = await this.fetchIndex();
     if (!idx) throw new Error('Belum ada data publikasi');
     let i = 0;
     for (const s of idx.systems) {
+      if (onlyId && s.id !== onlyId) continue;
       i++;
       log(`(${i}/${idx.systems.length}) ${s.name} …`);
       const d = Store.normalize(await this.fetchSystem(s.id));
@@ -141,7 +142,8 @@ const Publish = {
       <div class="btnrow">
         <button class="btn" id="pubTest">🔑 Uji token</button>
         <button class="btn primary" id="pubRun">⬆ Publikasikan semua sistem</button>
-        <button class="btn" id="pubPull">⬇ Ambil data publikasi ke perangkat ini</button>
+        <button class="btn" id="pubPull">⬇ Ambil semua data publikasi</button>
+        <button class="btn" id="pubPullOne">⬇ Ambil sistem aktif saja</button>
       </div>
       <div id="pubLog"></div>
     </section>`;
@@ -165,6 +167,11 @@ const Publish = {
       try { await this.publishAll(say); this.showInfo(el); }
       catch (e) { say('Gagal: ' + e.message + (/Resource not accessible/i.test(e.message) ? ' — izin Contents pada token masih Read-only; ubah ke "Read and write" di pengaturan token, lalu coba lagi' : '')); }
       el.querySelector('#pubRun').disabled = false;
+    };
+    el.querySelector('#pubPullOne').onclick = async () => {
+      if (!confirm(`Ganti sistem "${Store.data.meta.name}" di perangkat ini dengan versi publikasi? Sistem lain tidak berubah.`)) return;
+      lines.length = 0;
+      try { await Store.flush(); Store._pending = null; await this.pullAll(say, Store.current); } catch (e) { say('Gagal: ' + e.message); }
     };
     el.querySelector('#pubPull').onclick = async () => {
       if (!confirm('Ambil semua sistem dari publikasi ke perangkat ini? Sistem dengan id yang sama akan diganti.')) return;

@@ -70,7 +70,7 @@ const EquipImport = {
   nearestPole(p, maxM, feeder) {
     let best = null;
     for (const a of Store.data.assets) {
-      if (a.type !== 'TIANG' || a.sub === 'TR') continue;
+      if ((a.type !== 'TIANG' && !a.gisEquip) || a.sub === 'TR') continue;
       if (feeder && a.feeder && a.feeder !== feeder) continue;
       const box = maxM / 100000; // ≈ derajat; saring kasar sebelum hitung jarak
       if (Math.abs(a.lat - p[0]) > box || Math.abs(a.lng - p[1]) > box) continue;
