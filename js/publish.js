@@ -7,6 +7,9 @@
 
 const Publish = {
   REPO: 'Riswan08/sipela', BRANCH: 'main', DIR: 'data',
+  // sumber data publikasi: di GitHub Pages / localhost pakai folder data/ setempat; di host lain (mis. Netlify)
+  // ambil langsung dari GitHub Pages supaya selalu mengikuti publikasi terbaru tanpa deploy ulang
+  get BASE() { const h = location.hostname; return (/github\.io$/.test(h) || /^(localhost|127\.0\.0\.1)$/.test(h) || !h) ? this.DIR : 'https://riswan08.github.io/sipela/' + this.DIR; },
   TOKEN_KEY: 'sipela.ghtoken',
   token() { try { return localStorage.getItem(this.TOKEN_KEY) || ''; } catch { return ''; } },
   setToken(t) { try { t ? localStorage.setItem(this.TOKEN_KEY, t) : localStorage.removeItem(this.TOKEN_KEY); } catch {} },
@@ -14,17 +17,17 @@ const Publish = {
   /* ---------- sisi tamu: memuat data publikasi ---------- */
   async fetchIndex() {
     try {
-      const r = await fetch(`${this.DIR}/systems.json?t=${Date.now()}`, { cache: 'no-store' });
+      const r = await fetch(`${this.BASE}/systems.json?t=${Date.now()}`, { cache: 'no-store' });
       if (!r.ok) return null;
       return await r.json();
     } catch { return null; }
   },
   async fetchSystem(id) {
-    const r = await fetch(`${this.DIR}/sys-${id}.json?t=${Date.now()}`, { cache: 'no-store' });
+    const r = await fetch(`${this.BASE}/sys-${id}.json?t=${Date.now()}`, { cache: 'no-store' });
     if (!r.ok) throw new Error('Data sistem tidak ditemukan di publikasi');
     const main = await r.json();
     let cust = [];
-    if (main.nCustomers) { try { const c = await fetch(`${this.DIR}/sys-${id}-cust.json?t=${Date.now()}`, { cache: 'no-store' }); if (c.ok) cust = await c.json(); } catch {} }
+    if (main.nCustomers) { try { const c = await fetch(`${this.BASE}/sys-${id}-cust.json?t=${Date.now()}`, { cache: 'no-store' }); if (c.ok) cust = await c.json(); } catch {} }
     return this.expand(main, cust);
   },
 
