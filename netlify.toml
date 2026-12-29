@@ -1,6 +1,9 @@
 [build]
   publish = "."
   command = ""
+  # Lewati build bila yang berubah hanya folder data/ (publikasi data dari aplikasi):
+  # situs Netlify mengambil data langsung dari GitHub Pages, jadi tidak perlu deploy ulang.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ':(exclude)data'"
 
 [[headers]]
   for = "/*.html"
